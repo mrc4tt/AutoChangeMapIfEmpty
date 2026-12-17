@@ -1,6 +1,7 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes;
+using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Timers;
 using Microsoft.Extensions.Logging;
 
@@ -10,7 +11,7 @@ namespace AutoChangeMapIfEmpty;
 public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeMapIfEmptyConfig>
 {
     public override string ModuleName => "AutoChangeMapIfEmpty";
-    public override string ModuleVersion => "1.1.1";
+    public override string ModuleVersion => "1.1.2";
     public override string ModuleAuthor => "Miksen";
     public override string ModuleDescription => "Reloads the startup map after the server stays empty (no valid players) for a configurable time.";
 
@@ -208,7 +209,11 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
                 || !current.Equals(_startupMapName, StringComparison.OrdinalIgnoreCase))
                 return false;
             nested = current + "_skybox";
-            return Server.IsMapValid(nested);
+            if (!Server.IsMapValid(nested))
+                return false;
+            // MultiAddonManager with mm_fix_nested_map_reload points the engine's request back at
+            // the loaded map, so the reload is safe there.
+            return ConVar.Find("mm_fix_nested_map_reload")?.GetPrimitiveValue<bool>() != true;
         }
         catch
         {
