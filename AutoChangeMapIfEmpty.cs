@@ -26,6 +26,10 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
     // Name of the map the startup command loads (the first map after boot), when known.
     private string? _startupMapName;
 
+    // "+map" value of a "+host_workshop_map <id> +map <placeholder>" launch (usually "<empty>").
+    // It starts first and is not the startup map.
+    private string? _placeholderMapName;
+
     public void OnConfigParsed(AutoChangeMapIfEmptyConfig config)
     {
         Config = config;
@@ -42,17 +46,18 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
         {
             ResetState();
             // The first map after boot is the startup map. After a hot reload it is unknown.
-            if (!hotReload && _startupMapName == null && !string.IsNullOrWhiteSpace(mapName))
+            if (!hotReload && _startupMapName == null && IsStartupMapCandidate(mapName))
                 _startupMapName = mapName;
         });
 
         ResetState();
         _startupCommand = DetectStartupCommand(hotReload);
+        _placeholderMapName = DetectPlaceholderMap(_startupCommand);
         if (!hotReload)
         {
             try
             {
-                if (!string.IsNullOrWhiteSpace(Server.MapName))
+                if (IsStartupMapCandidate(Server.MapName))
                     _startupMapName = Server.MapName;
             }
             catch
@@ -146,6 +151,29 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
             return $"changelevel {Server.MapName}";
 
         return null;
+    }
+
+    // With "+host_workshop_map <id> +map <empty>" the engine starts the "+map" map first and the
+    // workshop map once it is downloaded.
+    private static string? DetectPlaceholderMap(string? startupCommand)
+    {
+        if (startupCommand == null || !startupCommand.StartsWith("host_workshop_map ", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var args = ReadProcessArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("+map", StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return null;
+    }
+
+    private bool IsStartupMapCandidate(string? mapName)
+    {
+        if (string.IsNullOrWhiteSpace(mapName) || mapName.StartsWith('<'))
+            return false;
+        return _placeholderMapName == null || !mapName.Equals(_placeholderMapName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string[] ReadProcessArgs()
