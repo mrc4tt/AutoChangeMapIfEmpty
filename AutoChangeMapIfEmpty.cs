@@ -10,7 +10,7 @@ namespace AutoChangeMapIfEmpty;
 public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeMapIfEmptyConfig>
 {
     public override string ModuleName => "AutoChangeMapIfEmpty";
-    public override string ModuleVersion => "1.1.0";
+    public override string ModuleVersion => "1.1.1";
     public override string ModuleAuthor => "Miksen";
     public override string ModuleDescription => "Reloads the startup map after the server stays empty (no valid players) for a configurable time.";
 
@@ -22,6 +22,9 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
 
     // Command that reloads the startup map, e.g. "changelevel de_dust2" or "host_workshop_map 3070077001".
     private string? _startupCommand;
+
+    // Name of the map the startup command loads (the first map after boot), when known.
+    private string? _startupMapName;
 
     public void OnConfigParsed(AutoChangeMapIfEmptyConfig config)
     {
@@ -35,10 +38,28 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
 
     public override void Load(bool hotReload)
     {
-        RegisterListener<Listeners.OnMapStart>(_ => ResetState());
+        RegisterListener<Listeners.OnMapStart>(mapName =>
+        {
+            ResetState();
+            // The first map after boot is the startup map. After a hot reload it is unknown.
+            if (!hotReload && _startupMapName == null && !string.IsNullOrWhiteSpace(mapName))
+                _startupMapName = mapName;
+        });
 
         ResetState();
         _startupCommand = DetectStartupCommand(hotReload);
+        if (!hotReload)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(Server.MapName))
+                    _startupMapName = Server.MapName;
+            }
+            catch
+            {
+                // No map is up yet; OnMapStart sets it.
+            }
+        }
         if (_startupCommand != null)
             Logger.LogInformation("Startup map detected: {Command}", _startupCommand);
         else
@@ -143,6 +164,30 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
         }
     }
 
+    // Some workshop maps pack a second world inside the map vpk (a 3D skybox, maps/<name>_skybox.vpk),
+    // visible only while the map is mounted. "host_workshop_map <id>" for the map that is already
+    // loaded then starts '<name>_skybox', which is gone once the old map is unmounted: "Failed to
+    // mount world vpk file", NETWORK_DISCONNECT_CLIENT_NO_MAP, and the server is left without a map.
+    private bool IsUnsafeWorkshopReload(string command, out string nested)
+    {
+        nested = "";
+        if (!command.StartsWith("host_workshop_map ", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            string current = Server.MapName;
+            if (string.IsNullOrWhiteSpace(current) || _startupMapName == null
+                || !current.Equals(_startupMapName, StringComparison.OrdinalIgnoreCase))
+                return false;
+            nested = current + "_skybox";
+            return Server.IsMapValid(nested);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void ChangeMap()
     {
         string? command = _startupCommand;
@@ -152,6 +197,14 @@ public sealed class AutoChangeMapIfEmpty : BasePlugin, IPluginConfig<AutoChangeM
         if (command == null)
         {
             Logger.LogWarning("Server empty but no startup or current map known. Nothing to change to.");
+            return;
+        }
+
+        if (IsUnsafeWorkshopReload(command, out string nested))
+        {
+            Logger.LogInformation(
+                "Server empty for {Minutes} min, but the startup workshop map is already loaded and '{Command}' would start its nested map '{Nested}' and leave the server without a map. Staying on the current map.",
+                Config.EmptyMinutesBeforeChange, command, nested);
             return;
         }
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1
+- A workshop startup map that is already loaded and has a nested skybox map (`maps/<name>_skybox.vpk` inside the map vpk) is no longer reloaded. `host_workshop_map <id>` for the loaded map made the engine start `<name>_skybox`, which failed with "Failed to mount world vpk file" and left the server without a map.
+
 ## 1.1.0
 - First release from the mrc4tt/AutoChangeMapIfEmpty repo.
 - Reloads the map the server was started with (`+map` / `+host_workshop_map`) instead of a random map pool.
